@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#173b68">
+<meta name="description" content="Offline-Zeiterfassung mit Gleitzeitkonto">
+<link rel="manifest" href="manifest.json">
+<title>Meine Zeiterfassung</title>
+<style>
+:root{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#172235;background:#f2f5f9}
+*{box-sizing:border-box}body{margin:0;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+header{background:#173b68;color:white;padding:22px 18px 26px;border-radius:0 0 22px 22px}
+header h1{margin:0;font-size:23px}header p{margin:5px 0 0;color:#d9e7f7;font-size:13px}
+main{max-width:680px;margin:auto;padding:14px}
+.card{background:white;border-radius:16px;padding:16px;margin:12px 0;box-shadow:0 2px 12px #1722350d}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.metric{background:#f4f7fb;padding:12px;border-radius:12px}.metric small{display:block;color:#637087}.metric strong{font-size:23px}
+label{display:block;font-size:13px;font-weight:650;margin:10px 0 5px}
+input,button,select{font:inherit}input{width:100%;padding:12px;border:1px solid #ccd5e1;border-radius:10px;background:white}
+button{border:0;border-radius:11px;padding:12px 15px;font-weight:700;cursor:pointer}
+.primary{background:#173b68;color:white}.secondary{background:#e8eef6;color:#173b68}.danger{background:#fff0ef;color:#a52a20}
+.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}.actions button{flex:1}
+.status{font-size:13px;color:#526078;margin-top:8px}.big{font-size:30px;font-weight:800;letter-spacing:-1px}
+table{width:100%;border-collapse:collapse;font-size:13px}th,td{text-align:left;padding:9px 5px;border-bottom:1px solid #edf0f4}th{color:#66758a}
+.positive{color:#13834c;font-weight:700}.negative{color:#b3342b;font-weight:700}
+.row{display:flex;justify-content:space-between;align-items:center;gap:8px}
+h2{font-size:17px;margin:0 0 10px}.muted{color:#69778b;font-size:12px}
+footer{text-align:center;color:#718096;font-size:11px;padding:16px}
+.hidden{display:none!important}
+</style>
+</head>
+<body>
+<header><h1>Meine Zeiterfassung</h1><p>Gleitzeit · automatische Pause · laufendes Zeitkonto</p></header>
+<main>
+<section class="card">
+ <div class="row"><div><div class="muted">Aktuelles Zeitkonto</div><div class="big" id="balance">0:00</div></div><div style="text-align:right"><div class="muted">Dieser Monat</div><strong id="monthBalance">0:00</strong></div></div>
+ <div class="status" id="todayStatus">Noch keine Buchung für heute.</div>
+</section>
+<section class="card">
+ <h2>Arbeitszeit buchen</h2>
+ <label for="workDate">Datum</label><input id="workDate" type="date">
+ <div class="grid">
+  <div><label for="start">Arbeitsbeginn</label><input id="start" type="time" value="07:00"></div>
+  <div><label for="end">Arbeitsende</label><input id="end" type="time"></div>
+ </div>
+ <div class="muted">Die Pause von 45 Minuten wird automatisch abgezogen. Sollzeit: 7:00 Stunden pro Arbeitstag.</div>
+ <div class="actions"><button class="primary" id="save">Tag speichern</button><button class="secondary" id="nowEnd">Endzeit = jetzt</button></div>
+ <div class="status" id="calc">Nettoarbeitszeit und Tagesdifferenz erscheinen hier.</div>
+</section>
+<section class="card">
+ <h2>Monatsübersicht</h2>
+ <label for="month">Monat auswählen</label><input id="month" type="month">
+ <div class="grid">
+  <div class="metric"><small>Netto gearbeitet</small><strong id="worked">0:00</strong></div>
+  <div class="metric"><small>Sollzeit</small><strong id="target">0:00</strong></div>
+  <div class="metric"><small>Plus / Minus im Monat</small><strong id="difference">0:00</strong></div>
+  <div class="metric"><small>Gebuchte Tage</small><strong id="days">0</strong></div>
+ </div>
+ <div style="overflow-x:auto;margin-top:12px"><table><thead><tr><th>Datum</th><th>Beginn</th><th>Ende</th><th>Netto</th><th>Saldo</th><th></th></tr></thead><tbody id="entries"></tbody></table></div>
+ <div class="actions"><button class="secondary" id="csv">CSV exportieren</button><button class="secondary" id="backup">Datensicherung</button><button class="secondary" id="restore">Importieren</button></div>
+ <input id="file" type="file" accept="application/json" class="hidden">
+</section>
+<section class="card">
+ <h2>Arbeitszeit-Regeln</h2>
+ <div class="row"><span>Soll pro Arbeitstag</span><strong>7:00 Std.</strong></div>
+ <div class="row"><span>Automatische unbezahlte Pause</span><strong>0:45 Std.</strong></div>
+ <div class="row"><span>Regelzeit (Orientierung)</span><strong>07:00–14:45</strong></div>
+ <p class="muted">Mo–Fr zählen standardmäßig als Arbeitstage. Wochenenden werden nicht automatisch als Solltage gerechnet. Feiertage und Urlaub können derzeit durch Löschen bzw. Nicht-Buchen berücksichtigt werden.</p>
+</section>
+</main>
+<footer>Die Daten bleiben lokal auf diesem Gerät. Bitte regelmäßig eine Datensicherung exportieren.</footer>
+<script>
+const $=id=>document.getElementById(id);
+const KEY='zeitkonto-v1', TARGET=420, BREAK=45;
+let records=JSON.parse(localStorage.getItem(KEY)||'{}');
+const today=new Date();
+const iso=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+$('workDate').value=iso(today);$('month').value=iso(today).slice(0,7);
+function mins(t){if(!t)return null;let [h,m]=t.split(':').map(Number);return h*60+m}
+function fmt(n){let sign=n<0?'-':'';n=Math.abs(Math.round(n));return sign+Math.floor(n/60)+':'+String(n%60).padStart(2,'0')}
+function isWorkday(date){let d=new Date(date+'T12:00:00').getDay();return d!==0&&d!==6}
+function dayData(date,start,end){
+ let a=mins(start),b=mins(end);if(a===null||b===null||b<=a)return null;
+ let gross=b-a, pause=Math.min(BREAK,gross), net=gross-pause;
+ let target=isWorkday(date)?TARGET:0;
+ return {date,start,end,gross,pause,net,target,diff:net-target};
+}
+function save(){localStorage.setItem(KEY,JSON.stringify(records));render()}
+function render(){
+ let list=Object.values(records).sort((a,b)=>a.date.localeCompare(b.date));
+ let bal=list.reduce((s,r)=>s+r.diff,0), month=$('month').value;
+ let ml=list.filter(r=>r.date.startsWith(month));
+ $('balance').textContent=fmt(bal);$('balance').className='big '+(bal>=0?'positive':'negative');
+ $('monthBalance').textContent=fmt(ml.reduce((s,r)=>s+r.diff,0));
+ $('worked').textContent=fmt(ml.reduce((s,r)=>s+r.net,0));
+ $('target').textContent=fmt(ml.reduce((s,r)=>s+r.target,0));
+ let diff=ml.reduce((s,r)=>s+r.diff,0);$('difference').textContent=fmt(diff);$('difference').className=diff>=0?'positive':'negative';
+ $('days').textContent=ml.length;
+ $('entries').innerHTML=ml.map(r=>`<tr><td>${r.date.slice(8,10)}.${r.date.slice(5,7)}.</td><td>${r.start}</td><td>${r.end}</td><td>${fmt(r.net)}</td><td class="${r.diff>=0?'positive':'negative'}">${fmt(r.diff)}</td><td><button class="danger" data-del="${r.date}" style="padding:5px 8px">×</button></td></tr>`).join('')||'<tr><td colspan="6" class="muted">Noch keine Einträge in diesem Monat.</td></tr>';
+ document.querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>{if(confirm('Diesen Tag wirklich löschen?')){delete records[b.dataset.del];save()}});
+ let t=records[iso(today)];$('todayStatus').textContent=t?`Heute: ${t.start}–${t.end} · netto ${fmt(t.net)} · Saldo ${fmt(t.diff)}`:'Noch keine Buchung für heute.';
+}
+function preview(){
+ let d=$('workDate').value, data=dayData(d,$('start').value,$('end').value);
+ $('calc').textContent=data?`Netto: ${fmt(data.net)} (45 Min. Pause abgezogen) · Tages-Saldo: ${fmt(data.diff)}`:'Bitte ein gültiges Arbeitsende nach dem Beginn eingeben.';
+}
+$('save').onclick=()=>{let d=$('workDate').value,data=dayData(d,$('start').value,$('end').value);if(!d||!data){alert('Bitte Datum, Beginn und ein späteres Arbeitsende eingeben.');return}records[d]=data;save();$('calc').textContent='Gespeichert: '+fmt(data.net)+' netto, Saldo '+fmt(data.diff)};
+$('nowEnd').onclick=()=>{$('end').value=new Date().toTimeString().slice(0,5);preview()};
+['start','end','workDate'].forEach(id=>$(id).addEventListener('input',preview));$('month').onchange=render;
+$('csv').onclick=()=>{let rows=[['Datum','Beginn','Ende','Pause_Min','Netto_Min','Soll_Min','Saldo_Min'],...Object.values(records).sort((a,b)=>a.date.localeCompare(b.date)).map(r=>[r.date,r.start,r.end,r.pause,r.net,r.target,r.diff])];let csv=rows.map(r=>r.join(';')).join('\n');download(new Blob(['\ufeff'+csv],{type:'text/csv;charset=utf-8'}),'zeiterfassung.csv')};
+$('backup').onclick=()=>download(new Blob([JSON.stringify(records,null,2)],{type:'application/json'}),'zeitkonto-sicherung.json');
+$('restore').onclick=()=>$('file').click();
+$('file').onchange=async e=>{try{let obj=JSON.parse(await e.target.files[0].text());if(!obj||typeof obj!=='object')throw 0;records={...records,...obj};save();alert('Datensicherung importiert.')}catch{alert('Datei konnte nicht importiert werden.')}e.target.value=''};
+function download(blob,name){let a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();URL.revokeObjectURL(a.href)}
+render();preview();
+if('serviceWorker'in navigator)window.addEventListener('load',()=>navigator.serviceWorker.register('./sw.js'));
+</script>
+</body></html>
